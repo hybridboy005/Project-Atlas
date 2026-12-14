@@ -1,17 +1,66 @@
+import pandas as pd
+
 class EDAEngine:
     """Analyze the loaded dataset."""
 
     def __init__(self, dataset):
         self.dataset = dataset
+
+    # add helper function
+    def get_missing_mask(self, series):
+        """
+        Returns a boolean mask for missing values.
+
+        Missing values include:
+        - NaN / None
+        - empty strings
+        - whitespace-only strings
+        """
+
+        # Detect normal pandas missing values
+        missing_mask = series.isna()
+
+        # Also check blank strings for text-like columns
+        if (
+            pd.api.types.is_object_dtype(series)
+            or pd.api.types.is_string_dtype(series)
+            or isinstance(series.dtype, pd.CategoricalDtype)
+        ):
+            blank_mask = (
+                series.astype("string")
+                .str.strip()
+                .eq("")
+                .fillna(False)
+            )
+
+            missing_mask = (
+                missing_mask | blank_mask
+            )
+
+    # IMPORTANT: this must be outside the if statement
+        return missing_mask
     
     def get_missing_values(self):
-        missing_counts = self.dataset.isna().sum()
-        missing_counts = missing_counts[missing_counts > 0]
-        missing_counts = missing_counts.sort_values(ascending=False)
+
+        if self.dataset is None or self.dataset.empty:
+            return {}
+
+        missing_counts = {}
+
+        for column in self.dataset.columns:
+            missing_mask = self.get_missing_mask(self.dataset[column])
+
+            count = int(missing_mask.sum())
+
+            if count > 0:
+                missing_counts[column] = count
+
+        sorted_missing_counts = sorted(missing_counts.items(),
+                                        key=lambda item: item[1], reverse=True)
 
         missing_info = {}
 
-        for column, count in missing_counts.items():
+        for column, count in sorted_missing_counts:
             percentage = (count / len(self.dataset)) * 100
 
             missing_info[column] = {
@@ -134,7 +183,11 @@ class EDAEngine:
         return numerical_summary
        
     def get_categorical_summary(self):
-        categorical_cols = self.dataset.select_dtypes(include= ["object", "category", "bool"]).columns.tolist()
+
+        if self.dataset is None or self.dataset.empty:
+            return {}
+
+        categorical_cols = self.dataset.select_dtypes(include=["object", "category", "bool"]).columns.tolist()
 
         if not categorical_cols:
             return {}
@@ -142,15 +195,24 @@ class EDAEngine:
         categorical_dict = {}
 
         for col in categorical_cols:
-            mode = self.dataset[col].mode()
-            value_counts = self.dataset[col].value_counts()
+
+            column_data = self.dataset[col]
+
+            missing_mask = self._get_missing_mask(column_data)
+
+            # Treat detected blanks as missing for analysis, without modifying the original dataset
+            cleaned_data = column_data.mask(missing_mask)
+
+            mode = cleaned_data.model()
+
+            value_counts = (cleaned_data.value_counts())
 
             categorical_dict[col] = {
-                "count": int(self.dataset[col].count()),
-                "unique_count": int(self.dataset[col].nunique()),
+                "count": int(cleaned_data.count()),
+                "unique_count": int(cleaned_data.nunique()),
                 "most_frequent": mode.iloc[0] if not mode.empty else None,
                 "frequency": int(value_counts.iloc[0]) if not value_counts.empty else 0,
-                "missing_count": int(self.dataset[col].isna().sum())
+                "missing_count": int(missing_mask.sum())
             }
 
         return categorical_dict

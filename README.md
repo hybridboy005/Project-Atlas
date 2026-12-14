@@ -23,9 +23,9 @@ Feature Engineering     ✅
    ↓
 Model Recommendation    ✅
    ↓
-Model Training          🚧
+Model Training          ✅
    ↓
-Evaluation              ⏳
+Evaluation              ✅
    ↓
 Explainability          ⏳
    ↓

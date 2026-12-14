@@ -65,6 +65,10 @@ class ModelTrainer:
         self.feature_names = []
         self.target_info = {}
 
+        self.excluded_features = []
+        self.converted_numeric_features = []
+        self.feature_preparation_info = {}
+
         self.X_train = None
         self.y_train = None
         self.X_test = None
@@ -117,8 +121,124 @@ class ModelTrainer:
         self.y = None
         self.feature_names = []
 
+        self.excluded_features = []
+        self.converted_numeric_features = []
+        self.feature_preparation_info = {}
+
         return self.target_info
 
+    def detect_identifier_features(self, X):
+        """
+        Detects columns that strongly resemble identifiers;
+        
+        A features is considered identifier-like when:
+            - its name strongly suggests an ID, and
+            - at least 95% of its non-missing values are unique.
+        """
+
+        identifier_features = []
+
+        for column in X.columns:
+
+            column_name = str(column).strip()
+            lower_name = column_name.lower()
+
+            # Normalize common separators so names such as:
+            # customerID, customer_id, customer-id, customer idcan all be recognized.
+            normalized_name = (
+                lower_name
+                .replace("_", "")
+                .replace("-", "")
+                .replace(" ", "")
+            )
+
+            name_looks_like_id = (
+                normalized_name == "id"
+                or normalized_name.endswith("id")
+                or "uuid" in normalized_name
+                or "guid" in normalized_name
+            )
+
+            if not name_looks_like_id:
+                continue
+
+            column_data = X[column]
+
+            # Ignore actual missing values when checking uniqueness
+            usable_data = column_data.dropna()
+
+            # Also ignore blank strings
+            if (
+                pd.api.types.is_object_dtype(usable_data)
+                or pd.api.types.is_string_dtype(usable_data)
+            ):
+                usable_data = (
+                    usable_data
+                    .astype("string")
+                    .str.strip()
+                )
+
+                usable_data = usable_data[
+                    usable_data != ""
+                ]
+
+            if usable_data.empty:
+                continue
+
+            unique_count = int(
+                usable_data.nunique()
+            )
+
+            usable_count = len(
+                usable_data
+            )
+
+            unique_ratio = (
+                unique_count / usable_count
+            )
+
+            if unique_ratio >= 0.95:
+                identifier_features.append(column)
+
+        return identifier_features
+
+    def convert_numeric_like_features(self, X, numeric_threshold=0.95):
+        """
+        Converts text columns to numeric when nearly all non-missing values can be interpreted as numbers.
+
+        Blank and whitespace-only strings are treated as missing values.
+        """
+
+        converted_features = []
+        text_features = X.select_dtypes(include=["object", "string", "category"]).columns.tolist()
+
+        for column in text_features:
+            original_data = X[column]
+
+            cleaned_data = (original_data.astype(str).str.strip())
+
+            # Blank strings should behave like missing values
+            cleaned_data = cleaned_data.mask(cleaned_data.eq(""), pd.NA)
+
+            non_missing_data = (cleaned_data.dropna())
+
+            if non_missing_data.empty:
+                X[column] = original_data.mask(cleaned_data.isna(), np.nan)
+                continue
+
+            numeric_data = pd.to_numeric(non_missing_data, errors="coerce")
+            numeric_ratio = (numeric_data.notna().mean())
+
+            if numeric_ratio >= numeric_threshold:
+                X[column] = pd.to_numeric(cleaned_data, errors="coerce")
+
+                converted_features.append(column)
+            else:
+                # Keep true categorical data categorical, but normalize blank strings to NaN so the categorical imputer can handle them.
+                X[column] = original_data.mask(cleaned_data.isna(), np.nan)
+
+        return X, converted_features
+    
     def prepare_feature_target(self):
         """Separates the database into model features X and target y."""
 
@@ -142,6 +262,15 @@ class ModelTrainer:
         ).copy()
 
         y = training_data[self.target].copy()
+
+        # Detect and remove identifier-like features
+        identifier_features = (self.detect_identifier_features(X))
+
+        if identifier_features:
+            X = X.drop(columns=identifier_features)
+
+        # Detect text columns that actually contain numbers 
+        (X , converted_numeric_features) = self.convert_numeric_like_features(X)
 
         if X.empty or X.shape[1] == 0:
             raise ValueError("No input features remain after removing the target column.")
@@ -174,6 +303,16 @@ class ModelTrainer:
         self.X = X
         self.y = y
         self.feature_names = X.columns.tolist()
+
+        self.excluded_features = (identifier_features.copy())
+        self.converted_numeric_features = (converted_numeric_features.copy())
+        self.feature_preparation_info = {
+            "excluded_identifier_features": self.excluded_features.copy(),
+
+            "converted_numeric_feautres": self.converted_numeric_features.copy(),
+
+            "final_feature_count": len(self.feature_names)
+        }
 
         return self.X, self.y
 
@@ -455,8 +594,12 @@ class ModelTrainer:
             "task_type": self.task_type,
             "target": self.target,
             "features": self.feature_names.copy(),
+            
+            "excluded_features": self.excluded_features.copy(),
+            "converted_numeric_features": self.converted_numeric_features.copy(),
+
             "parameters": model.get_params(),
-            "training_rows": len(self.X_train)
+            "training_rows": len(self.X_train),
         }
 
         return model

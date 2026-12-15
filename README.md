@@ -8,7 +8,7 @@
 
 The goal of Atlas is to build an AI Data Scientist that can inspect a dataset, identify data-quality issues, prepare the data for machine learning, recommend appropriate modeling approaches, evaluate models, and eventually expose these capabilities to AI assistants through MCP.
 
-## Current Pipeline
+## Project Atlas - Current Development Pipeline
 
 ```text
 Dataset
